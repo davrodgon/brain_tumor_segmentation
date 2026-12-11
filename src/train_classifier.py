@@ -17,7 +17,6 @@ from torch.cuda.amp import autocast, GradScaler
 from torch.optim.lr_scheduler import ReduceLROnPlateau  # CosineAnnealingLR
 from torch.utils.data import DataLoader
 import torch.nn as nn
-torch.cuda.set_device('cuda:0')
 
 from src.dataset.BraTS_dataset import dataset_loading
 from src.utils.metrics import save_metrics
@@ -131,7 +130,7 @@ def main(args):
 
     # Implementing the model and turning it from cpu to gpu
     model = init_model_classification(architecture=args.architecture, sequences=args.sequences, dense_neurons=128,
-                                      classes=2, width=args.width, save_folder=args.save_folder)
+                                      classes=1, width=args.width, save_folder=args.save_folder)
     model = model.to(device)
     # model = model.to(device) if num_gpus == 1 else torch.nn.DataParallel(model).to(device)
 
@@ -156,7 +155,7 @@ def main(args):
     logging.info("We will also use automatic mixed precision approach in forward pass.")
 
     # Initializing scheduler
-    scheduler = ReduceLROnPlateau(optimizer, mode='min', factor=0.5, patience=10, min_lr=1e-6, verbose=True)
+    scheduler = ReduceLROnPlateau(optimizer, mode='min', factor=0.5, patience=10, min_lr=1e-6)
 
     # Start training phase
     patience = 0
@@ -307,10 +306,12 @@ def step(
 
             if mode == "val":
                 # logging.info(f"PREDICTION: {output}\t GT: {ground_truth}")
+                # Threshold the probability at 0.5; .int() would truncate every value below 1.0 to 0
+                predicted_label = (torch.sigmoid(output)[0][0] > 0.5).int().cpu().numpy()
                 gts.append(ground_truth[0].int().cpu().numpy())
-                outs.append(torch.sigmoid(output)[0][0].int().cpu().numpy())
+                outs.append(predicted_label)
                 logging.info(f"Ground truth: {ground_truth[0].int().cpu().numpy()}"
-                             f"\t Output: {torch.sigmoid(output)[0][0].int().cpu().numpy()}")
+                             f"\t Output: {predicted_label}")
 
         #  <------------ FORWARD PASS --------------->
 

@@ -421,7 +421,8 @@ def generate_classification(
         # Predicting label
         with autocast(enabled=auto_cast_bool):
             output = model(sequences)
-        output = torch.sigmoid(output)[0][0].int().cpu().numpy()
+        # Threshold the probability at 0.5; .int() would truncate every value below 1.0 to 0
+        output = (torch.sigmoid(output)[0][0] > 0.5).int().cpu().numpy()
         logging.info(f"Label predicted...")
 
         gts.append(ground_truth)

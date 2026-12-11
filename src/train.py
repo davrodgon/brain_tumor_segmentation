@@ -16,7 +16,6 @@ import torch
 from torch.cuda.amp import autocast, GradScaler
 from torch.optim.lr_scheduler import ReduceLROnPlateau  # CosineAnnealingLR
 from torch.utils.data import DataLoader
-torch.cuda.set_device('cuda:0')
 
 from src.dataset.BraTS_dataset import dataset_loading
 from src.loss import DICE
@@ -158,7 +157,7 @@ def main(args):
     logging.info("We will also use automatic mixed precision approach in forward pass.")
 
     # Initializing scheduler
-    scheduler = ReduceLROnPlateau(optimizer, mode='min', factor=0.5, patience=10, min_lr=1e-6, verbose=True)
+    scheduler = ReduceLROnPlateau(optimizer, mode='min', factor=0.5, patience=10, min_lr=1e-6)
     # scheduler = CosineAnnealingLR(optimizer, T_max=15, eta_min=0)
 
     # Start training phase

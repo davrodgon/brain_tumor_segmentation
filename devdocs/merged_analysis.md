@@ -109,12 +109,20 @@ against a duplicated copy of the same label, while `miscellany.py:424` and
 - *Single logit (recommended, matches the inference code):* `classes=1` in
   `init_model_classification(...)` at `train_classifier.py:134`, keep
   `BCEWithLogitsLoss`, threshold at 0.5. Also replace the `.int()` truncation at
-  `miscellany.py:424` / `train_classifier.py:311` with an explicit `(x > 0.5)` — `.int()`
-  truncates toward zero, which happens to agree with a 0.5 threshold but is not a threshold.
+  `miscellany.py:424` / `train_classifier.py:311` with an explicit `(x > 0.5)`. **`.int()` is a
+  real bug, not a harmless shortcut:** it truncates every probability below 1.0 to 0
+  (`sigmoid` outputs of 0.62, 0.88 and 0.99 all become 0), so the logged and reported
+  classifier predictions are almost always "LGG" regardless of the model.
 - *Two logits:* use `CrossEntropyLoss` with `target.long()` and `argmax` at inference.
 
-Note `train_classifier.py:133` passes `dense_neurons=128` while the docstring default in
-`layers.py:176` is `1280`; confirm which was used for the published numbers before changing.
+`train_classifier.py` passes `dense_neurons=128`, which matches the default of
+`FullyConnectedClassifier` (`layers.py`) and the `BTSUNetClassifier` smoke test. The `1280`
+default exists only in `init_model_classification`'s signature and is never used by the training
+script, so there is no ambiguity about the published configuration.
+
+**Status: fixed** on `devstage/phase0` (§2.1–2.3 together). The classifier now uses a single
+logit (`classes=1`). Checkpoints trained with the old two-logit head will not load into it
+because the output layer shape differs.
 
 ### 2.4 [P0][V] The command-line path is dead — only the JSON config works
 
@@ -739,5 +747,12 @@ Worth preserving through any refactor:
 | claude analysis | `ReduceLROnPlateau(verbose=True)` "deprecated" | **Understated.** It raises `TypeError` on torch 2.12 (§2.2). |
 | claude analysis | Reviewed only `train.py`'s deep-supervision loss | The other two scripts weight it differently (§4.6). |
 | claude analysis | README claims checked against the table | Not in the oc analysis. Added as §6.7. |
+
+Corrections found later, while implementing Phase 1:
+
+| Where | Original statement | Resolution |
+|---|---|---|
+| §2.3 | `.int()` on the sigmoid output "happens to agree with a 0.5 threshold" | **False.** It maps every value below 1.0 to 0, so predictions are nearly always 0. Verified on sample probabilities and fixed. |
+| §2.3 | `dense_neurons` default is `1280` in `layers.py`, so the published value is unclear | **Wrong location.** `layers.py` defaults to 128. The 1280 is only a signature default in `init_model_classification` and is overridden by the training script. |
 
 The two source documents were removed from `devdocs/` after this merge.

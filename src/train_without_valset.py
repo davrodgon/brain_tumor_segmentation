@@ -13,7 +13,6 @@ import numpy as np
 import torch
 from torch.cuda.amp import autocast, GradScaler
 from torch.optim.lr_scheduler import ReduceLROnPlateau
-torch.cuda.set_device('cuda:1')
 
 from src.dataset.BraTS_dataset import dataset_loading
 from src.utils.miscellany import AverageMeter, ProgressMeter
@@ -36,7 +35,8 @@ def load_parameters(filepath=None):
 def main(args):
 
     # This process can not be carry out without a GPU
-    device = torch.device('cuda:1') if torch.cuda.is_available() else torch.device('cpu')
+    # To pick a specific GPU, launch with CUDA_VISIBLE_DEVICES=<n>
+    device = torch.device('cuda') if torch.cuda.is_available() else torch.device('cpu')
 
     # Converting crop_or_pad input to tuple
     args.crop_or_pad = tuple([int(i) for i in args.crop_or_pad]) if len(args.crop_or_pad) == 3 else None
@@ -97,7 +97,7 @@ def main(args):
     logging.info("We will also use automatic mixed precision approach in forward pass.")
 
     # Initializing scheduler
-    scheduler = ReduceLROnPlateau(optimizer, mode='min', factor=0.5, patience=10, min_lr=1e-6, verbose=True)
+    scheduler = ReduceLROnPlateau(optimizer, mode='min', factor=0.5, patience=10, min_lr=1e-6)
 
     # Start training phase
     patience = 0
