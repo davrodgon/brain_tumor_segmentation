@@ -7,9 +7,6 @@ from typing import List, Tuple
 import torch
 from monai.losses import DiceLoss, DiceFocalLoss, GeneralizedDiceLoss, DiceCELoss
 from monai.networks.nets import UNet, VNet, SegResNet
-from ranger import Ranger
-from ranger21 import Ranger21
-
 from src.loss.ExperimentalDICE import ExperimentalDICE
 from src.loss.RegionBasedDice import RegionBasedDiceLoss
 from src.models.classifiers.BTSUNetClassifier import BTSUNetClassifier
@@ -17,6 +14,7 @@ from src.models.segmentator.BTSUNet import BTSUNet
 from src.models.segmentator.ResidualUNet import resunet_3d
 from src.models.segmentator.Unet3D import UNet3D
 from src.models.segmentator.nnUNet2020 import nnUNet2020
+from src.optimizers.ranger import Ranger
 
 
 def init_model_segmentation(
@@ -194,9 +192,6 @@ def optimizer_loading(
         optimizer = torch.optim.AdamW(model.parameters(), lr=learning_rate)
     elif optimizer == "ranger":
         optimizer = Ranger(model.parameters(), lr=learning_rate)
-    elif optimizer == "ranger21":
-        optimizer = Ranger21(model.parameters(), lr=learning_rate, num_epochs=num_epochs,
-                             num_batches_per_epoch=num_batches_per_epoch, warmdown_min_lr=1e-6)
     else:
         optimizer = torch.optim.SGD(model.parameters(), lr=learning_rate, momentum=0.9, nesterov=True)
 

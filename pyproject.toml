@@ -15,5 +15,4 @@ dependencies = [
     "simpleitk>=2.5.8",
     "torch>=2.15.0",
     "torchio>=1.2.1",
-    "torchsummary>=1.5.1",
 ]

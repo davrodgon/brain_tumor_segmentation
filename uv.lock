@@ -45,7 +45,6 @@ dependencies = [
     { name = "simpleitk" },
     { name = "torch" },
     { name = "torchio" },
-    { name = "torchsummary" },
 ]
 
 [package.metadata]
@@ -62,7 +61,6 @@ requires-dist = [
     { name = "simpleitk", specifier = ">=2.5.8" },
     { name = "torch", specifier = ">=2.15.0" },
     { name = "torchio", specifier = ">=1.2.1" },
-    { name = "torchsummary", specifier = ">=1.5.1" },
 ]
 
 [[package]]
@@ -1536,15 +1534,6 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/fc/4a/b2d36f6d5933b3a63792ba48f49a90365baa04e38bca87b531005ad87f4c/torchio-1.2.1.tar.gz", hash = "sha256:5bddd38217c2ba9c897e1e8fd96d26644e492d7af74b5048866abdd764606152", size = 154359, upload-time = "2026-06-02T15:02:23.975Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/50/76/f07c00b543994a2920625d1a2965c96d51c8868d6acd02ac3262bae931e6/torchio-1.2.1-py3-none-any.whl", hash = "sha256:9b3f8018865f7204cd98d48bc4e3f752de0678228813639ac5f177cdf074a9e4", size = 203555, upload-time = "2026-06-02T15:02:25.563Z" },
-]
-
-[[package]]
-name = "torchsummary"
-version = "1.5.1"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/5b/64/aa68ef646bcccab489cac2a85d366559df7d9d24406dbbf3344703cbe33f/torchsummary-1.5.1.tar.gz", hash = "sha256:981bf689e22e0cf7f95c746002f20a24ad26aa6b9d861134a14bc6ce92230590", size = 3749, upload-time = "2018-09-26T05:07:30.226Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/7d/18/1474d06f721b86e6a9b9d7392ad68bed711a02f3b61ac43f13c719db50a6/torchsummary-1.5.1-py3-none-any.whl", hash = "sha256:10f41d1743fb918f83293f13183f532ab1bb8f6639a1b89e5f8592ec1919a976", size = 2826, upload-time = "2018-09-26T05:07:28.635Z" },
 ]
 
 [[package]]
