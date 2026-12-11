@@ -21,6 +21,27 @@ The main contributions of the work are the following:
 - We prove that the brain tumor segmentation problem can be effectively approached in a 2-step way by  first classifying the type of glioma between HGG and LGG, and then segmenting the MRI
 
 
+## Setup
+Dependencies are managed with [uv](https://docs.astral.sh/uv/). The Python version is pinned in `.python-version` (3.13) and exact package versions are locked in `uv.lock`.
+
+```bash
+# Install uv (see the uv docs for other methods)
+curl -LsSf https://astral.sh/uv/install.sh | sh
+
+# Create .venv and install the locked dependencies
+uv sync --locked
+
+# Run a script inside the environment
+uv run python src/train.py
+```
+
+If you need a `requirements.txt` for pip, generate it from the lockfile:
+
+```bash
+uv export --format requirements-txt --no-hashes > requirements.txt
+```
+
+
 ## Methodology
 ### Data
 The model was trained on the BraTS 2020 dataset, which contains multi-modal MRI scans (T1, T1-Gd, T2, and FLAIR)

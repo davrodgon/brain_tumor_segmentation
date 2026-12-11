@@ -7,7 +7,7 @@
 experiments/
 BraTS20*
 LGG-1p19qDeletion*
-test/
 *xlsx
 datasets/
 notebooks/
+.venv
