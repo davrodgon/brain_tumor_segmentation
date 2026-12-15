@@ -19,7 +19,7 @@ from torch.utils.data import DataLoader
 from src.dataset.BraTS_dataset_folds import folded_dataset_loading
 from src.loss import DICE
 from src.utils.metrics import save_metrics
-from src.utils.miscellany import AverageMeter, ProgressMeter
+from src.utils.miscellany import PROJECT_ROOT, AverageMeter, ProgressMeter
 from src.utils.miscellany import init_log, save_args, seed_everything, generate_segmentations
 from src.utils.models import init_model_segmentation
 from src.utils.models import save_checkpoint, load_checkpoint, optimizer_loading, loss_function_loading
@@ -46,13 +46,13 @@ def main(args):
                     f"_{args.optimizer}" \
                     f"_lr{args.lr}" \
                     f"_epochs{args.epochs}"
-    args.save_folder = Path(f"./../experiments/{args.exp_name}")
+    args.save_folder = PROJECT_ROOT / "experiments" / args.exp_name
     args.save_folder.mkdir(parents=True, exist_ok=True)
     args.save_folder = args.save_folder.resolve()
 
     # init log
     init_time = time.perf_counter()
-    init_log(log_name=f"./../experiments/{str(args.exp_name)}/execution.log")
+    init_log(log_name=str(PROJECT_ROOT / "experiments" / str(args.exp_name) / "execution.log"))
     logging.info(args)
 
     # If we use the sequences and its inverses sequences the number of sequences is the double
@@ -61,16 +61,13 @@ def main(args):
 
     # Loading datasets train-val-test and data augmenter
     train_loader_folds, val_loader_folds, test_loader_folds = folded_dataset_loading(args)
-    # Added to create the model without considering the "_seg" as another sequence more
-    if "_seg" in args.sequences:
-        args.sequences.remove("_seg")
 
     for n, (train_loader, val_loader, test_loader) in enumerate(
             zip(train_loader_folds, val_loader_folds, test_loader_folds)):
 
         logging.info(f"\n************* FOLD {n} *************")
 
-        args.save_folder = Path(f"./../experiments/{args.exp_name}/fold{n}")
+        args.save_folder = PROJECT_ROOT / "experiments" / args.exp_name / f"fold{n}"
         args.save_folder.mkdir(parents=True, exist_ok=True)
         args.seg_folder = args.save_folder / "segs"
         args.seg_folder.mkdir(parents=True, exist_ok=True)

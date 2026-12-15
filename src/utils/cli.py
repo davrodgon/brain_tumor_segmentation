@@ -8,6 +8,7 @@ vanishing, as the old `arguments.__dict__ = json.load(f)` overwrite did).
 """
 import argparse
 import json
+from src.utils.miscellany import PROJECT_ROOT
 import os
 
 
@@ -79,7 +80,7 @@ def build_parser():
                         help="Seed used to split the dataset in train-val-test sets")
     parser.add_argument('--batch_size', default=1, type=int,
                         help='Batch size (default: 1)')
-    parser.add_argument('--path_dataset', default="./../datasets/BRATS2020/TrainingData/",
+    parser.add_argument('--path_dataset', default=str(PROJECT_ROOT / "datasets" / "BRATS2020" / "TrainingData"),
                         help='Path to the dataset TrainingData folder (default: ./../datasets/BRATS2020/TrainingData/)')
     parser.add_argument('--normalization', action=argparse.BooleanOptionalAction, default=True,
                         help='Boolean to decide weather the images are normalized or not')
