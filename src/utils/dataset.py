@@ -49,12 +49,14 @@ def cleaning_outlier_voxels(
             - image: image post-process
     """
 
-    # Calculate percentiles using non-zero values and limit the values to the low and high
+    # Calculate percentiles using non-zero values and limit the non-zero values only, so that
+    # the background (zeros) is not raised to the lower percentile
     non_zeros = image > 0
     low, high = np.percentile(image[non_zeros], [low_norm_percentile, high_norm_percentile])
-    image = np.clip(image, low, high)
+    cleaned_image = image.copy()
+    cleaned_image[non_zeros] = np.clip(image[non_zeros], low, high)
 
-    return image
+    return cleaned_image
 
 
 def scaler(
@@ -263,12 +265,12 @@ def image_histogram_equalization(image: np.array, number_bins: int = 256, scaler
     cdf = 255 * cdf / cdf[-1]  # normalize
 
     # use linear interpolation of cdf to find new pixel values
-    image_equalized = np.interp(image.flatten(), bins[:-1], cdf)
+    image_equalized = np.interp(image.flatten(), bins[:-1], cdf).reshape(image.shape)
 
-    # Image normalization
+    # Image normalization of the equalized image
     if scaler == "min_max":
-        image = min_max_scaler(image)
+        image_equalized = min_max_scaler(image_equalized)
     elif scaler == "z_score":
-        image = zscore_scaler(image)
+        image_equalized = zscore_scaler(image_equalized)
 
-    return image_equalized.reshape(image.shape)
+    return image_equalized
