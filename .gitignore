@@ -9,5 +9,6 @@ BraTS20*
 LGG-1p19qDeletion*
 *xlsx
 datasets/
+!datasets/*.csv
 notebooks/
 .venv
