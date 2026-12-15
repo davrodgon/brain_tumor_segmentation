@@ -23,9 +23,9 @@ class DICE(nn.Module):
             if targets.sum() == 0:
                 logging.info(f"No {self.labels[label_index]} for this patient")
                 if inputs.sum() == 0:
-                    return torch.tensor(1., device="cuda")
+                    return torch.tensor(1., device=inputs.device)
                 else:
-                    return torch.tensor(0., device="cuda")
+                    return torch.tensor(0., device=inputs.device)
             # Threshold the pred
         intersection = DICE.compute_intersection(inputs, targets)
         if metric_mode:
