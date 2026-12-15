@@ -77,11 +77,11 @@ def calculate_metrics(
         metrics[HAUSSDORF] = haussdorf_distance(gt, seg, spacing=spacing)
         metrics[HAUSSDORF95] = haussdorf_distance(gt, seg, spacing=spacing, percentile=95)
         metrics[DICE] = dice_score(tp, fp, fn, gt, seg)
-        metrics[SENS] = sentitivity(tp, fn)
-        metrics[SPEC] = specificity(tn, fp)
-        metrics[ACC] = accuracy(tp, tn, fp, fn)
+        metrics[SENS] = sentitivity(tp, fn, fp)
+        metrics[SPEC] = specificity(tn, fp, fn)
+        metrics[ACC] = accuracy(tp, tn, fp, fn)  # Not a segmentation metric, see accuracy() docstring
         metrics[JACC] = jaccard_index(tp, fp, fn, gt, seg)
-        metrics[PREC] = precision(tp, fp)
+        metrics[PREC] = precision(tp, fp, fn)
 
         metrics_list.append(metrics)
 
@@ -131,58 +131,80 @@ def save_metrics(
               file=f)
 
 
-def sentitivity(tp: float, fn: float) -> float:
+# Convention for the overlap metrics below (sensitivity, specificity, precision, dice, jaccard):
+# when a metric's denominator is zero it is 1.0 if prediction and ground truth agree perfectly (fp == fn == 0, e.g.
+# both masks empty: the absence of the region was correctly predicted, as in the BraTS evaluation) and NaN otherwise
+# (the metric is undefined; the error is captured by its complementary metric). With a non-zero denominator the
+# plain formula is used, so e.g. a disjoint prediction scores 0, not NaN.
+def _ratio(numerator: float, denominator: float, fp: float, fn: float) -> float:
+    if denominator == 0:
+        return 1.0 if fp == 0 and fn == 0 else np.nan
+    return numerator / denominator
+
+
+def sentitivity(tp: float, fn: float, fp: float = 0.) -> float:
     """
-    The sentitivity is intuitively the ability of the classifier to find all tumor voxels.
+    The sentitivity is intuitively the ability of the classifier to find all tumor voxels: tp / (tp + fn).
+
+    Empty ground truth (tp + fn == 0): 1.0 if the prediction is empty too (pass ``fp`` so this can be checked),
+    NaN otherwise -- the false positives are penalised by precision/dice instead.
     """
 
-    if tp == 0:
-        sensitivity = np.nan
-    else:
-        sensitivity = tp / (tp + fn)
-
-    return sensitivity
+    return _ratio(tp, tp + fn, fp, fn)
 
 
-def specificity(tn: float, fp: float) -> float:
+def specificity(tn: float, fp: float, fn: float = 0.) -> float:
     """
-    The specificity is intuitively the ability of the classifier to find all non-tumor voxels.
+    The specificity is intuitively the ability of the classifier to find all non-tumor voxels: tn / (tn + fp).
+
+    No negatives in the ground truth (tn + fp == 0): 1.0 if prediction and ground truth agree (``fn == 0``), NaN
+    otherwise.
     """
 
-    spec = tn / (tn + fp)
-
-    return spec
+    return _ratio(tn, tn + fp, fp, fn)
 
 
-def precision(tp: float, fp: float) -> float:
-    if tp == 0:
-        prec = np.nan
-    else:
-        prec = tp / (tp + fp)
+def precision(tp: float, fp: float, fn: float = 0.) -> float:
+    """
+    Fraction of predicted tumor voxels that are tumor: tp / (tp + fp).
 
-    return prec
+    Empty prediction (tp + fp == 0): 1.0 if the ground truth is empty too (pass ``fn`` so this can be checked),
+    NaN otherwise -- the missed tumor is penalised by sensitivity/dice instead.
+    """
+
+    return _ratio(tp, tp + fp, fp, fn)
 
 
 def accuracy(tp: float, tn: float, fp: float, fn: float) -> float:
+    """
+    Voxel accuracy (tp + tn) / (tp + tn + fp + fn).
+
+    Warning: with ~9M background voxels and a few thousand tumor voxels this is ~0.999 regardless of segmentation
+    quality. It is kept for backward compatibility only and must NOT be reported as a segmentation metric; use
+    dice/jaccard/sensitivity/precision/Haussdorf instead.
+    """
     return (tp + tn) / (tp + tn + fp + fn)
 
 
 def dice_score(tp: float, fp: float, fn: float, gt: np.ndarray, seg: np.ndarray) -> float:
-    if np.sum(gt) == 0:
-        dice = 1 if np.sum(seg) == 0 else 0
-    else:
-        dice = 2 * tp / (2 * tp + fp + fn)
+    """
+    Dice coefficient 2tp / (2tp + fp + fn).
 
-    return dice
+    Both masks empty: 1.0. Empty ground truth with a non-empty prediction: 0.0. ``gt`` and ``seg`` are kept for
+    backward compatibility; the result only depends on the counts.
+    """
+
+    return _ratio(2 * tp, 2 * tp + fp + fn, fp, fn)
 
 
 def jaccard_index(tp: float, fp: float, fn: float, gt: np.ndarray, seg: np.ndarray) -> float:
-    if np.sum(gt) == 0:
-        jac = 1 if np.sum(seg) == 0 else 0
-    else:
-        jac = tp / (tp + fp + fn)
+    """
+    Jaccard index tp / (tp + fp + fn), same empty-mask convention as ``dice_score``.
 
-    return jac
+    ``gt`` and ``seg`` are kept for backward compatibility; the result only depends on the counts.
+    """
+
+    return _ratio(tp, tp + fp + fn, fp, fn)
 
 
 def haussdorf_distance(
