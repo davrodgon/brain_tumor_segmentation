@@ -4,6 +4,7 @@ import logging
 import os
 import pprint
 import random
+from pathlib import Path
 from typing import Tuple
 
 import matplotlib.pyplot as plt
@@ -18,6 +19,9 @@ from torch.cuda.amp import autocast
 from ..dataset.BraTS_dataset import recover_initial_resolution
 from ..utils.metrics import METRICS
 from ..utils.metrics import calculate_metrics
+
+# Repository root (src/utils/miscellany.py -> src -> root), so paths do not depend on the CWD
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 
 def save_args(args: argparse.Namespace):
@@ -118,26 +122,28 @@ def regions_to_labels(segmentation: np.ndarray, regions: Tuple[str]) -> np.ndarr
     """
 
     if len(regions) == 3:
-        et = segmentation[0]
-        net = np.logical_and(segmentation[1], np.logical_not(et))
-        ed = np.logical_and(segmentation[2], np.logical_not(segmentation[1]))
+        # The ET subset TC subset WT hierarchy is imposed at write time: the label of a region is
+        # only written where no higher-level region was predicted.
+        et = segmentation[regions.index('et')]
+        tc = segmentation[regions.index('tc')]
+        wt = segmentation[regions.index('wt')]
+        masks = {
+            4: et,
+            1: np.logical_and(tc, np.logical_not(et)),
+            2: np.logical_and(wt, np.logical_not(tc)),
+        }
     elif len(regions) == 1:
-        if "et" in regions:
-            et = segmentation[0]
-        elif "tc" in regions:
-            net = segmentation[0]
-        elif "wt" in regions:
-            ed = segmentation[0]
+        # A single region is written with the label of the region it corresponds to
+        label_by_region = {"et": 4, "tc": 1, "wt": 2}
+        if regions[0] not in label_by_region:
+            raise ValueError(f"ERROR: Unknown region '{regions[0]}'. Allowed regions are 'et', 'tc' and 'wt'.")
+        masks = {label_by_region[regions[0]]: segmentation[0]}
     else:
-        assert "ERROR: The number of regions should be 1 or 3"
+        raise ValueError("ERROR: The number of regions should be 1 or 3")
 
     label_map = np.zeros(segmentation[0].shape)
-    if "et" in vars():
-        label_map[et] = 4
-    if "net" in vars():
-        label_map[net] = 1
-    if "ed" in vars():
-        label_map[ed] = 2
+    for label, mask in masks.items():
+        label_map[mask] = label
 
     return label_map
 
@@ -156,7 +162,7 @@ def generate_boxplot_metrics(metrics_df: pd.DataFrame, path: str):
         - It does not return anything, but it store a set of boxplot in the path specified.
 
     """
-    os.mkdir(path)
+    Path(path).mkdir(parents=True, exist_ok=True)
     for metric in METRICS:
         boxplot = metrics_df.boxplot(column=metric, by="region", figsize=(12, 12), fontsize=20, grid=False).get_figure()
         # boxplot.set(title='')
@@ -165,6 +171,37 @@ def generate_boxplot_metrics(metrics_df: pd.DataFrame, path: str):
         plt.ylabel(metric, fontsize=20)
         # boxplot.suptitle('')
         plt.savefig(f"{path}{metric}.png")
+
+
+def get_reference_geometry(seg_path: str) -> str:
+    """
+    This function returns the path of the image whose NIfTI geometry (affine, spacing, origin) is
+    copied into the exported segmentations, instead of the geometry of one hardcoded patient.
+
+    Params:
+    *******
+        - seg_path (str): path of the patient's segmentation carried by the batch. It is empty at
+                          inference time (no ground truth available), in which case the patient's
+                          first sequence is used as reference.
+
+    Return:
+    *******
+        - ref_path (str): path of the patient's own file to read the geometry from
+
+    """
+    ref_path = Path(seg_path) if seg_path else Path()
+    if not ref_path.is_file():
+        # No segmentation available (inference): fall back to the sibling "_seg" file and, if that
+        # does not exist either, to the patient's first sequence.
+        fallback = ref_path.with_name(ref_path.name.replace("_seg", "_t1"))
+        candidates = [ref_path.with_name(ref_path.name.replace("_t1", "_seg")), fallback]
+        ref_path = next((c for c in candidates if c.is_file()), Path())
+    if not ref_path.is_file():
+        raise FileNotFoundError(
+            f"Could not find any file to read the reference geometry from: '{seg_path}' nor its siblings."
+        )
+
+    return str(ref_path)
 
 
 def generate_segmentations(
@@ -193,14 +230,14 @@ def generate_segmentations(
 
     metrics_list = []
     for _, batch in enumerate(data_loader):
-        ref_path = ['./../datasets/BRATS2020/TrainingData/BraTS20_Training_001/BraTS20_Training_001_seg.nii.gz']
-        # ref_path = ['./../datasets/BRATS2021/TrainingData/BraTS2021_00002/BraTS2021_00002_seg.nii.gz']
         # Getting image attributes
         sequences = batch["sequences"]
         ground_truth = batch["ground_truth"][0].cpu().numpy()
         patient_id = batch["patient_id"][0]
+        seg_path = batch["seg_path"][0]
         cropped_indexes = [(item[0].item(), item[1].item()) for item in batch['cropped_indexes']]
         random_indexes = [(item[0].item(), item[1].item()) for item in batch['random_indexes']]
+        original_shape = [int(dim) for dim in batch['original_shape']]
         logging.info(f"Processing patient {patient_id} ...")
 
         # Predicting segmentation
@@ -215,7 +252,8 @@ def generate_segmentations(
 
         # Recovering initial resolution and transforming regions to labels
         recovered_segmentation = recover_initial_resolution(image=segmentation, cropped_indexes=cropped_indexes,
-                                                            random_indexes=random_indexes)
+                                                            random_indexes=random_indexes,
+                                                            original_shape=original_shape)
         recovered_segmentation = regions_to_labels(segmentation=recovered_segmentation, regions=args.regions)
 
         # Postprocessing
@@ -228,7 +266,7 @@ def generate_segmentations(
 
         # Storing segmentation using the input resolution
         recovered_segmentation = GetImageFromArray(np.expand_dims(recovered_segmentation, 0), isVector=False)
-        ref_image = ReadImage(ref_path)
+        ref_image = ReadImage(get_reference_geometry(seg_path))
         recovered_segmentation.CopyInformation(ref_image)  # this step is crutial to maintain the orientation
         WriteImage(recovered_segmentation, f"{args.seg_folder}/{patient_id}.nii.gz")
         logging.info(f"Recovering initial dimensions...")
@@ -291,14 +329,14 @@ def generate_segmentations_pretrained(
 
     metrics_list = []
     for _, batch in enumerate(data_loader):
-        ref_path = ['./../datasets/BRATS2020/TrainingData/BraTS20_Training_001/BraTS20_Training_001_seg.nii.gz']
-        # ref_path = ['./../datasets/BRATS2021/TrainingData/BraTS2021_00002/BraTS2021_00002_seg.nii.gz']
         # Getting image attributes
         sequences = batch["sequences"]
         ground_truth = batch["ground_truth"][0].cpu().numpy()
         patient_id = batch["patient_id"][0]
+        seg_path = batch["seg_path"][0]
         cropped_indexes = [(item[0].item(), item[1].item()) for item in batch['cropped_indexes']]
         random_indexes = [(item[0].item(), item[1].item()) for item in batch['random_indexes']]
+        original_shape = [int(dim) for dim in batch['original_shape']]
         logging.info(f"Processing patient {patient_id} ...")
 
         # generating masks based on pretrained model
@@ -333,7 +371,8 @@ def generate_segmentations_pretrained(
 
         # Recovering initial resolution and transforming regions to labels
         recovered_segmentation = recover_initial_resolution(image=segmentation, cropped_indexes=cropped_indexes,
-                                                            random_indexes=random_indexes)
+                                                            random_indexes=random_indexes,
+                                                            original_shape=original_shape)
         recovered_segmentation = regions_to_labels(segmentation=recovered_segmentation, regions=args.regions)
 
         # Postprocessing
@@ -346,7 +385,7 @@ def generate_segmentations_pretrained(
 
         # Storing segmentation using the input resolution
         recovered_segmentation = GetImageFromArray(np.expand_dims(recovered_segmentation, 0), isVector=False)
-        ref_image = ReadImage(ref_path)
+        ref_image = ReadImage(get_reference_geometry(seg_path))
         recovered_segmentation.CopyInformation(ref_image)  # this step is crutial to maintain the orientation
         WriteImage(recovered_segmentation, f"{args.seg_folder}/{patient_id}.nii.gz")
         logging.info(f"Recovering initial dimensions...")
@@ -414,19 +453,19 @@ def generate_classification(
     for _, batch in enumerate(data_loader):
         # Getting image attributes
         sequences = batch["sequences"].to(device)
-        ground_truth = batch["grade"][0].int().cpu().numpy()
+        ground_truth = batch["grade"]
         patient_id = batch["patient_id"][0]
         logging.info(f"Patient {patient_id} processed")
 
         # Predicting label
         with autocast(enabled=auto_cast_bool):
             output = model(sequences)
-        # Threshold the probability at 0.5; .int() would truncate every value below 1.0 to 0
-        output = (torch.sigmoid(output)[0][0] > 0.5).int().cpu().numpy()
+        # Threshold the probabilities at 0.5; .int() would truncate every value below 1.0 to 0
+        probs = torch.sigmoid(output).detach().cpu().numpy().ravel()
         logging.info(f"Label predicted...")
 
-        gts.append(ground_truth)
-        outs.append(output)
+        gts += ground_truth.detach().cpu().numpy().ravel().astype(int).tolist()
+        outs += (probs > 0.5).astype(int).tolist()
 
     logging.info(f"Ground truths: {gts}")
     logging.info(f"Labels predicted: {outs}")
@@ -451,9 +490,12 @@ def init_log(log_name: str):
         force=True
     )
 
-    console = logging.StreamHandler()
-    console.setLevel(logging.INFO)
-    logging.getLogger().addHandler(console)
+    # The console handler is installed once; on re-entrant calls the root logger handlers are
+    # already the ones set by basicConfig(force=True), so no StreamHandler is appended again.
+    if not logging.getLogger().handlers:
+        console = logging.StreamHandler()
+        console.setLevel(logging.INFO)
+        logging.getLogger().addHandler(console)
 
 
 def seed_everything(seed: int):
@@ -463,7 +505,8 @@ def seed_everything(seed: int):
     torch.manual_seed(seed)
     torch.cuda.manual_seed(seed)
     torch.backends.cudnn.deterministic = True
-    torch.backends.cudnn.benchmark = True
+    # benchmark selects non-deterministic algorithms, so it must stay off when determinism is requested
+    torch.backends.cudnn.benchmark = False
     torch.cuda.manual_seed_all(seed)
 
 
