@@ -60,7 +60,8 @@ class Brats(Dataset):
 
         if sequences is None:
             sequences = ["_t1", "_t1ce", "_t2", "_flair"]
-        self.sequences = sequences
+        # Copied so that appending "_seg" below never mutates the caller's list (e.g. args.sequences)
+        self.sequences = list(sequences)
         self.has_ground_truth = has_ground_truth
         if self.has_ground_truth and "_seg" not in self.sequences:
             self.sequences += ["_seg"]
@@ -90,6 +91,11 @@ class Brats(Dataset):
                 patient_info['seg'] = None
 
             if self.has_ground_truth and '2021' not in str(patients_path):
+                if self.name_grade is None:
+                    raise ValueError(
+                        "name_grade is required when has_ground_truth is True and the split is BRATS2020: "
+                        "the grade of every patient must be read from name_mapping.csv."
+                    )
                 if self.auto_cast_bool:
                     patient_info["grade"] = torch.tensor(self.name_grade.get(patient_id), dtype=torch.half)
                 else:
@@ -113,6 +119,8 @@ class Brats(Dataset):
         # Load sequences and ground truth if it exists
         patient_info = self.data[idx]
         sequences = {key: load_nii(patient_info[key]) for key in patient_info if key not in ["id", "seg", "grade"]}
+        # Source (pre-crop) spatial shape, needed to undo the crops when recovering the initial resolution
+        original_shape = tuple(int(d) for d in next(iter(sequences.values())).shape)
         if self.has_ground_truth:
             ground_truth = load_nii(patient_info["seg"])
 
@@ -206,6 +214,7 @@ class Brats(Dataset):
             seg_path=str(patient_info["seg"]) if self.has_ground_truth else str(""),
             cropped_indexes=cropped_indexes,
             random_indexes=random_indexes,
+            original_shape=original_shape,
             et_present=et_present
         )
 
