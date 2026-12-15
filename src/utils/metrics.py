@@ -1,30 +1,33 @@
 import logging
 from pathlib import Path
-from typing import List, Tuple
+from typing import List, Optional, Sequence, Tuple
 
 import numpy as np
 import torch
 from numpy import logical_and as l_and, logical_not as l_not
-from scipy.spatial.distance import directed_hausdorff
+from scipy.ndimage import binary_erosion, distance_transform_edt
 
 HAUSSDORF = "Haussdorf distance"
+HAUSSDORF95 = "Haussdorf distance 95"
 DICE = "DICE"
 SENS = "Sensitivity"
 SPEC = "Specificity"
 ACC = "Accuracy"
 JACC = "Jaccard index"
 PREC = "Precision"
-METRICS = [HAUSSDORF, DICE, SENS, SPEC, ACC, JACC, PREC]
+METRICS = [HAUSSDORF, HAUSSDORF95, DICE, SENS, SPEC, ACC, JACC, PREC]
 
 
 def calculate_metrics(
         ground_truth: np.ndarray,
         segmentation: np.ndarray,
         patient: str,
-        regions: List[str]
+        regions: List[str],
+        spacing: Sequence[float] = (1., 1., 1.)
 ) -> List[dict]:
     """
-    This function computes the Jaccard index, Accuracy, Haussdorf, DICE score, Sensitivity, Specificity and Precision.
+    This function computes the Jaccard index, Accuracy, Haussdorf (maximum and 95th percentile), DICE score,
+    Sensitivity, Specificity and Precision.
 
     True Positive: Predicted presence of tumor and there were tumor in ground truth
     True Negative: Predicted not presence of tumor and there were not tumor in ground truth
@@ -37,6 +40,8 @@ def calculate_metrics(
         - segmentation (torch.Tensor): Torch tensor predicted of size 1*C*Z*Y*X
         - patient (String): The patient ID
         - regions (List[String]): Regions to predict
+        - spacing (Sequence[float]): Voxel spacing (mm) along Z, Y, X used for the Haussdorf distances. Defaults to
+                                     1 mm isotropic (the BraTS resampled resolution)
 
 
     Returns
@@ -69,7 +74,8 @@ def calculate_metrics(
             logging.info(f"{region} not present for {patient}")
 
         # Computing all metrics
-        metrics[HAUSSDORF] = haussdorf_distance(gt, seg)
+        metrics[HAUSSDORF] = haussdorf_distance(gt, seg, spacing=spacing)
+        metrics[HAUSSDORF95] = haussdorf_distance(gt, seg, spacing=spacing, percentile=95)
         metrics[DICE] = dice_score(tp, fp, fn, gt, seg)
         metrics[SENS] = sentitivity(tp, fn)
         metrics[SPEC] = specificity(tn, fp)
@@ -179,10 +185,53 @@ def jaccard_index(tp: float, fp: float, fn: float, gt: np.ndarray, seg: np.ndarr
     return jac
 
 
-def haussdorf_distance(gt: np.ndarray, seg: np.ndarray) -> float:
-    if np.sum(gt) == 0:
-        hd = np.nan
-    else:
-        hd = directed_hausdorff(np.argwhere(seg), np.argwhere(gt))[0]
+def haussdorf_distance(
+        gt: np.ndarray,
+        seg: np.ndarray,
+        spacing: Sequence[float] = (1., 1., 1.),
+        percentile: Optional[float] = None
+) -> float:
+    """
+    Symmetric Haussdorf distance between the surfaces of two binary masks, in physical units.
 
-    return hd
+    The surface of a mask is the set of its voxels removed by one binary erosion (default cross-shaped structuring
+    element, volume border treated as background). For every surface voxel of one mask the Euclidean distance to the
+    nearest surface voxel of the other mask is computed, scaled by ``spacing``, in both directions.
+
+        - ``percentile=None``: classic Haussdorf distance, max(directed(seg -> gt), directed(gt -> seg)).
+        - ``percentile=95``: HD95, the BraTS convention. Each direction is reduced with its 95th percentile and the
+          maximum of both directions is returned. This matches ``monai.metrics.compute_hausdorff_distance`` (MONAI was
+          not adopted directly because it needs batched one-hot torch tensors and returns ``inf`` for empty masks).
+
+    Params
+    ******
+        - gt (np.ndarray): binary ground truth mask
+        - seg (np.ndarray): binary predicted mask, same shape as ``gt``
+        - spacing (Sequence[float]): voxel size along each axis (mm). Default 1 mm isotropic, i.e. voxel units
+        - percentile (float, optional): percentile in [0, 100] used to reduce each direction; ``None`` -> maximum
+
+    Returns
+    *******
+        - hd (float): distance in the units of ``spacing``. ``np.nan`` when either mask is empty: the distance is
+                      undefined there. Note that an empty prediction for a non-empty ground truth is thus NaN, not a
+                      perfect 0 -- and it is dropped by ``np.nanmean``, so count such misses via Dice/Sensitivity.
+    """
+    gt = np.asarray(gt, dtype=bool)
+    seg = np.asarray(seg, dtype=bool)
+    if not gt.any() or not seg.any():
+        return np.nan
+
+    distances = [_surface_distances(seg, gt, spacing), _surface_distances(gt, seg, spacing)]
+    if percentile is None:
+        return float(max(d.max() for d in distances))
+    return float(max(np.percentile(d, percentile) for d in distances))
+
+
+def _surface_distances(source: np.ndarray, target: np.ndarray, spacing: Sequence[float]) -> np.ndarray:
+    """
+    Distance from every surface voxel of ``source`` to the nearest surface voxel of ``target`` (both non-empty).
+    """
+    source_surface = source ^ binary_erosion(source)
+    target_surface = target ^ binary_erosion(target)
+    distance_to_target = distance_transform_edt(~target_surface, sampling=spacing)
+    return distance_to_target[source_surface]
