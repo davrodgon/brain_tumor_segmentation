@@ -9,6 +9,9 @@ from torch.utils.data import DataLoader, ConcatDataset
 
 from src.dataset.BraTS_Dataloader import Brats
 
+# Repository root (src/dataset/BraTS_dataset.py -> src -> root), so paths do not depend on the CWD
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+
 
 def get_datasets(
         sequences,
@@ -31,26 +34,27 @@ def get_datasets(
 ):
 
     # Checking if the path, where the images are, exists
+    if not path_images:
+        path_images = PROJECT_ROOT / "datasets" / "BRATS2020" / "TrainingData"
     path_images = Path(path_images).resolve()
     assert path_images.exists(), f"Path '{path_images}' it doesn't exist"
     patients_dir = sorted([x for x in path_images.iterdir() if x.is_dir()])
     log.info(f"Images are contained in the following path: {path_images}")
 
-    # Mapping
-    mapping = pd.read_csv("./../datasets/BRATS2020/TrainingData/name_mapping.csv")
-    mapping = mapping[['BraTS_2020_subject_ID', 'Grade']]
-    mapping.replace({"Grade": {"HGG": 1, "LGG": 0}}, inplace=True)
-    name_grade = dict(zip(mapping.BraTS_2020_subject_ID, mapping.Grade))
-
-    # Splitting the path into train_path, val_path and test_path
+    # Mapping — name_mapping.csv is BRATS2020-only, so it is read exclusively in the 2020
+    # branch and from the already-resolved path_images. For BRATS2021 there is no grade
+    # mapping and name_grade stays None (the Braats loader never consults it for 2021).
     if "BRATS2021" in str(path_images):
-        mapping = pd.DataFrame(patients_dir, columns=["patients"])
-        train_path, val_path, test_path = train_test_val_split_BraTS_2021(mapping=mapping,
+        name_grade = None
+        train_path, val_path, test_path = train_test_val_split_BraTS_2021(mapping=pd.DataFrame(patients_dir, columns=["patients"]),
                                                                           patients_path=patients_dir,
                                                                           seed=seed,
                                                                           train_size=0.8)
     else:
-        mapping = pd.read_csv(f"{path_images}/name_mapping.csv")
+        mapping = pd.read_csv(path_images / "name_mapping.csv")
+        mapping = mapping[['BraTS_2020_subject_ID', 'Grade']]
+        mapping.replace({"Grade": {"HGG": 1, "LGG": 0}}, inplace=True)
+        name_grade = dict(zip(mapping.BraTS_2020_subject_ID, mapping.Grade))
         train_path, val_path, test_path = train_test_val_split_BraTS_2020(mapping=mapping,
                                                                           patients_path=patients_dir,
                                                                           seed=seed,
@@ -233,7 +237,7 @@ def oversampled_dataset(df, strategy='LGG'):
     return df
 
 
-def recover_initial_resolution(image, cropped_indexes, random_indexes):
+def recover_initial_resolution(image, cropped_indexes, random_indexes, original_shape=None):
     """
     This function recover the initial image resolution given the cropped index and the random pads added.
 
@@ -242,27 +246,34 @@ def recover_initial_resolution(image, cropped_indexes, random_indexes):
             - image: Image to process
             - cropped_indexes: [Z, Y, X] indexes cropped when fitting brain boundaries
             - random_indexes: [Z, Y, X] indexes added when random padding image
+            - original_shape: (Z, Y, X) spatial shape of the source volumes. When it is None the
+              BraTS geometry (155, 240, 240) is assumed, kept only for backward compatibility.
 
         Return:
         *******
             - image: Image recovered
     """
 
+    if original_shape is None:
+        original_shape = (155, 240, 240)
+    original_shape = tuple(int(dim) for dim in original_shape)
+
     def calculate_balance_crop_pad(cropped_index, random_index):
 
         # Getting Z, Y, X components
         (zmin_pad, zmax_pad), (ymin_pad, ymax_pad), (xmin_pad, xmax_pad) = random_index
         (zmin, zmax), (ymin, ymax), (xmin, xmax) = cropped_index
+        z_original, y_original, x_original = original_shape
 
         # Calculating pads and crops
         zmin_rebuild = zmin - zmin_pad
-        zmax_rebuild = 155 - (zmax + zmax_pad)
+        zmax_rebuild = z_original - (zmax + zmax_pad)
 
         ymin_rebuild = ymin - ymin_pad
-        ymax_rebuild = 240 - (ymax + ymax_pad)
+        ymax_rebuild = y_original - (ymax + ymax_pad)
 
         xmin_rebuild = xmin - xmin_pad
-        xmax_rebuild = 240 - (xmax + xmax_pad)
+        xmax_rebuild = x_original - (xmax + xmax_pad)
 
         dimensions = [(zmin_rebuild, zmax_rebuild), (ymin_rebuild, ymax_rebuild), (xmin_rebuild, xmax_rebuild)]
 
