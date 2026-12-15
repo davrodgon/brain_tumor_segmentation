@@ -1,6 +1,5 @@
 import logging
 import os
-import sys
 from pathlib import Path
 from typing import List, Tuple
 
@@ -15,6 +14,22 @@ from src.models.segmentator.ResidualUNet import resunet_3d
 from src.models.segmentator.Unet3D import UNet3D
 from src.models.segmentator.nnUNet2020 import nnUNet2020
 from src.optimizers.ranger import Ranger
+
+# Single registry of valid architectures, shared with the --architecture choices
+# in src/utils/cli.py so the CLI and the constructors can never drift again.
+SEGMENTATION_ARCHITECTURES = {
+    '3DUNet',
+    'monai_vnet',
+    'monai_segresnet',
+    'monai_unet',
+    'ResidualUNet',
+    'BTSUNet',
+    'nnUNet2021',
+}
+
+CLASSIFICATION_ARCHITECTURES = {
+    'BTSUNetClassifier',
+}
 
 
 def init_model_segmentation(
@@ -58,9 +73,11 @@ def init_model_segmentation(
     elif architecture == 'nnUNet2021':
         model = nnUNet2020(sequences=len(sequences), regions=len(regions))
     else:
-        model = torch.nn.Module()
-        assert "The model selected does not exist. " \
-               "Please, chose some of the following architectures: 3DUNet, VNet, ResidualUNet, BTSUNet, DeepUNet"
+        raise ValueError(f"The model selected does not exist. Please, chose some of the following "
+                         f"architectures: {', '.join(sorted(SEGMENTATION_ARCHITECTURES))}")
+
+    if count_parameters(model) == 0:
+        raise ValueError(f"Model '{architecture}' was built with zero trainable parameters")
 
     # Saving the model scheme in a .txt file
     if save_folder is not None:
@@ -102,9 +119,11 @@ def init_model_classification(
         model = BTSUNetClassifier(sequences=len(sequences), classes=classes, width=width,
                                   dense_neurons=dense_neurons)
     else:
-        model = torch.nn.Module()
-        assert "The model selected does not exist. " \
-               "Please, chose some of the following architectures: 3DUNet, VNet, ResidualUNet, BTSUNet, DeepUNet"
+        raise ValueError(f"The model selected does not exist. Please, chose some of the following "
+                         f"architectures: {', '.join(sorted(CLASSIFICATION_ARCHITECTURES))}")
+
+    if count_parameters(model) == 0:
+        raise ValueError(f"Model '{architecture}' was built with zero trainable parameters")
 
     # Saving the model scheme in a .txt file
     if save_folder is not None:
@@ -161,9 +180,25 @@ def load_checkpoint(checkpoint_path: str, model: torch.nn.Module):
     """
 
     if os.path.isfile(checkpoint_path):
-        checkpoint = torch.load(checkpoint_path)
+        try:
+            checkpoint = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
+        except Exception as e:
+            raise RuntimeError(
+                f"Could not load checkpoint '{checkpoint_path}' with weights_only=True "
+                f"(the torch>=2.6 secure default). The file may contain pickled objects beyond "
+                f"tensors; re-save it from a trusted source with torch.save on a dict of tensors. "
+                f"Original error: {e}")
         epoch = checkpoint['epoch']
-        model.load_state_dict(checkpoint['state_dict'])
+        try:
+            model.load_state_dict(checkpoint['state_dict'])
+        except RuntimeError as e:
+            if "size mismatch" in str(e) and ("classifier.Out" in str(e) or "Out.weight" in str(e)):
+                raise RuntimeError(
+                    f"Size mismatch loading '{checkpoint_path}': this checkpoint was trained with the "
+                    f"old 2-logit classifier head. The classifier now uses a single logit (classes=1), "
+                    f"so pre-existing checkpoints are incompatible and the model must be retrained. "
+                    f"Original error: {e}")
+            raise
         logging.info(f"Loaded checkpoint '{checkpoint_path}'. Last epoch: {epoch}")
     else:
         raise ValueError(f"\n\t-> No checkpoint found at '{checkpoint_path}'")
@@ -180,9 +215,7 @@ def get_lr(optimizer):
 def optimizer_loading(
         model: torch.nn.Module,
         optimizer: str,
-        learning_rate: float,
-        num_epochs: int,
-        num_batches_per_epoch: int
+        learning_rate: float
 ) -> torch.optim:
     if optimizer == "adam":
         optimizer = torch.optim.Adam(model.parameters(), lr=learning_rate, eps=1e-4)
@@ -193,7 +226,7 @@ def optimizer_loading(
     elif optimizer == "ranger":
         optimizer = Ranger(model.parameters(), lr=learning_rate)
     else:
-        optimizer = torch.optim.SGD(model.parameters(), lr=learning_rate, momentum=0.9, nesterov=True)
+        raise ValueError(f"Unknown optimizer {optimizer!r}; choose from ['adam', 'sgd', 'ranger', 'adamw']")
 
     return optimizer
 
@@ -216,8 +249,8 @@ def loss_function_loading(loss_function: str = "dice") -> torch.nn.Module:
     elif loss_function == "jaccard":
         loss_function_criterion = DiceLoss(include_background=True, sigmoid=True, jaccard=True, reduction="sum")
     else:
-        print("Select a loss function allowed: ['dice', 'dice_focal', 'generalized_dice', 'dice_crossentropy', "
-              "'region_based_dice']")
-        sys.exit()
+        raise ValueError(f"Select a loss function allowed: ['dice', 'dice_focal', 'generalized_dice', "
+                         f"'dice_crossentropy', 'region_based_dice', 'experimental_dice', 'jaccard'] "
+                         f"(got {loss_function!r})")
 
     return loss_function_criterion

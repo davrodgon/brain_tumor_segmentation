@@ -1,8 +1,7 @@
 import sys
 from os import path
 sys.path.append(path.dirname(path.dirname(path.abspath(__file__))))
-import argparse
-import json
+from src.utils.cli import load_parameters
 import logging
 import os
 import time
@@ -11,7 +10,7 @@ from pathlib import Path
 
 import numpy as np
 import torch
-from torch.cuda.amp import autocast, GradScaler
+from torch.amp import autocast, GradScaler
 from torch.optim.lr_scheduler import ReduceLROnPlateau
 
 from src.dataset.BraTS_dataset import dataset_loading
@@ -19,17 +18,6 @@ from src.utils.miscellany import AverageMeter, ProgressMeter
 from src.utils.miscellany import init_log, save_args, seed_everything
 from src.utils.models import init_model_segmentation
 from src.utils.models import save_checkpoint, optimizer_loading, loss_function_loading
-
-
-def load_parameters(filepath=None):
-    parser = argparse.ArgumentParser(description='Brats Training')
-    arguments = parser.parse_args()
-
-    if os.path.exists(filepath):
-        with open(filepath, 'r') as f:
-            arguments.__dict__ = json.load(f)
-
-    return arguments
 
 
 def main(args):
@@ -83,8 +71,7 @@ def main(args):
     logging.info(f"Length training set: {len(train_loader)}")
 
     # optimizer
-    optimizer = optimizer_loading(model=model, optimizer=args.optimizer, learning_rate=args.lr, num_epochs=args.epochs,
-                                  num_batches_per_epoch=len(train_loader))
+    optimizer = optimizer_loading(model=model, optimizer=args.optimizer, learning_rate=args.lr)
 
     # Custom configuration for a debug run
     if args.debug_mode:
@@ -93,7 +80,7 @@ def main(args):
 
     # Gradient scaler
     logging.info("Using gradient scaling over losses to prevent underflow in backward pass.")
-    scaler = GradScaler()
+    scaler = GradScaler('cuda', enabled=args.auto_cast_bool and device.type == 'cuda')
     logging.info("We will also use automatic mixed precision approach in forward pass.")
 
     # Initializing scheduler
@@ -177,7 +164,7 @@ def step(
         inputs, ground_truth = batch["sequences"].to(device), batch["ground_truth"].to(device)
 
         #  <------------ FORWARD PASS --------------->
-        with autocast(enabled=auto_cast_bool):
+        with autocast('cuda', enabled=auto_cast_bool and device.type == 'cuda'):
             segmentation = model(inputs)
             # Evaluation
             if type(segmentation) == list:
@@ -213,6 +200,8 @@ def step(
 
 if __name__ == '__main__':
     arguments = load_parameters("arguments_experiment.txt")
+    # Must be set before torch initializes CUDA (see --devices)
+    if arguments.devices is not None:
+        os.environ['CUDA_VISIBLE_DEVICES'] = str(arguments.devices)
     seed_everything(seed=arguments.seed)
-    # os.environ['CUDA_VISIBLE_DEVICES'] = '1'
     main(arguments)

@@ -1,10 +1,8 @@
 import os
 import sys
 
-# os.environ['CUDA_VISIBLE_DEVICES'] = "1"
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import argparse
-import json
+from src.utils.cli import load_parameters
 import logging
 import time
 from datetime import datetime
@@ -14,7 +12,7 @@ import numpy as np
 import pandas as pd
 
 import torch
-from torch.cuda.amp import autocast, GradScaler
+from torch.amp import autocast, GradScaler
 from torch.optim.lr_scheduler import ReduceLROnPlateau  # CosineAnnealingLR
 from torch.utils.data import DataLoader
 
@@ -25,68 +23,6 @@ from src.utils.miscellany import AverageMeter, ProgressMeter
 from src.utils.miscellany import init_log, save_args, seed_everything, generate_segmentations
 from src.utils.models import init_model_segmentation
 from src.utils.models import save_checkpoint, load_checkpoint, optimizer_loading, loss_function_loading
-
-
-def load_parameters(filepath=None):
-    parser = argparse.ArgumentParser(description='Brats Training')
-
-    if os.path.exists(filepath):
-        with open(filepath, 'r') as f:
-            arguments = parser.parse_args()
-            arguments.__dict__ = json.load(f)
-    else:
-        # Architecture parameters
-        parser.add_argument('--architecture', default='DeepUNet',
-                            choices=['3DUNet', 'VNet', 'ResidualUNet', 'ShallowUNet', 'DeepUNet'],
-                            help='Model architecture (default: DeepUNet)')
-        parser.add_argument('--width', default=48, type=int, choices=[12, 24, 48],
-                            help='Width of first convolutional kernel. Doubled at each U-Level (default: 48)')
-        parser.add_argument('--sequences', nargs="+", default=["_t1", "_t1ce", "_t2", "_flair"],
-                            help='Sequences used for feeding the model (default: --sequences _t1 _t1ce _t2 _flair)')
-        parser.add_argument('--regions', nargs="+", default=["et", "tc", "wt"],
-                            help='Subregions to assess (default: --regions et tc wt)')
-        # Hyperparameters
-        parser.add_argument('--start_epoch', default=0, type=int,
-                            help='Start epoch number (default: 0). Useful on restarts.)')
-        parser.add_argument('--epochs', default=400, type=int,
-                            help='Number of total epochs (default: 400)')
-        parser.add_argument('--lr', '--learning-rate', default=1e-4, type=float, dest='lr',
-                            help='Initial learning rate (default: 1e-4)')
-        parser.add_argument('--optimizer', choices=['adam', 'sgd', 'ranger', 'adamw'], default='ranger',
-                            help="Optimizer (default: Ranger)")
-        parser.add_argument('--workers', default=12, type=int,
-                            help='Number of data loading workers (default: 12)')
-        # Dataset settings
-        parser.add_argument('--seed', default=9588,
-                            help="Seed used to split the dataset in train-val-test sets")
-        parser.add_argument('--batch_size', default=1, type=int,
-                            help='Batch size (default: 1)')
-        parser.add_argument('--normalization', action="store_true",
-                            help='Boolean to decide weather the images are normalized or not')
-        parser.add_argument('--low_norm', default=1, type=int,
-                            help='Lower percentile to clip the images in the normalization process')
-        parser.add_argument('--high_norm', default=99, type=int,
-                            help='Upper percentile to clip the images in the normalization process')
-        parser.add_argument('--crop_or_pad', nargs="+", default=[155, 240, 240],
-                            help='Resolution of the images after random crops')
-        parser.add_argument('--fit_boundaries', action="store_true",
-                            help='Boolean to decide weather removing as much as possible background before cropping')
-        parser.add_argument('--inverse_seq', action="store_true",
-                            help='Boolean to decide weather using sequences and its inverses images')
-        # Loss and metrics settings
-        parser.add_argument('--loss', choices=['dice', 'generalized_dice', 'TverskyLoss'], default='dice')
-        # Others
-        parser.add_argument('--devices', default=1, required=True, type=str,
-                            help='Set the CUDA_VISIBLE_DEVICES env var from this string')
-        parser.add_argument('--debug_mode', action="store_true")
-        parser.add_argument('--val', default=3, type=int,
-                            help="how often to perform validation step (default: )")
-        parser.add_argument('--com',
-                            help="add a comment to this run!")
-        parser.add_argument('--postprocessing', default=False, type=bool,
-                            help='Postprocessing')
-
-    return arguments
 
 
 def main(args):
@@ -153,9 +89,7 @@ def main(args):
         metric = DICE(classes=args.regions).to(device).metric
 
         # optimizer
-        optimizer = optimizer_loading(model=model, optimizer=args.optimizer, learning_rate=args.lr,
-                                      num_epochs=args.epochs, num_batches_per_epoch=len(train_loader)
-                                      )
+        optimizer = optimizer_loading(model=model, optimizer=args.optimizer, learning_rate=args.lr)
 
         # Custom configuration for a debug run
         if args.debug_mode:
@@ -164,7 +98,7 @@ def main(args):
 
         # Gradient scaler
         logging.info("Using gradient scaling over losses to prevent underflow in backward pass.")
-        scaler = GradScaler()
+        scaler = GradScaler('cuda', enabled=args.auto_cast_bool and device.type == 'cuda')
         logging.info("We will also use automatic mixed precision approach in forward pass.")
 
         # Initializing scheduler
@@ -306,7 +240,7 @@ def step(
         ground_truth = batch["ground_truth"].to(device)
 
         #  <------------ FORWARD PASS --------------->
-        with autocast(enabled=auto_cast_bool):
+        with autocast('cuda', enabled=auto_cast_bool and device.type == 'cuda'):
 
             segmentation = model(inputs)
 
@@ -354,5 +288,8 @@ def step(
 
 if __name__ == '__main__':
     arguments = load_parameters("arguments_experiment.txt")
+    # Must be set before torch initializes CUDA (see --devices)
+    if arguments.devices is not None:
+        os.environ['CUDA_VISIBLE_DEVICES'] = str(arguments.devices)
     seed_everything(seed=arguments.seed)
     main(arguments)
